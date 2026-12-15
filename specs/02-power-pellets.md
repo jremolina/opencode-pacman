@@ -1,6 +1,6 @@
 # SPEC 02 — Power pellets, modo asustado y fantasmas comestibles
 
-> **Status:** Borrador
+> **Status:** Aprobado
 > **Depends on:** SPEC 01
 > **Date:** 2026-11-26
 > **Objective:** Añadir un power pellet en cada esquina que, al comerselo, deja a los fantasmas azules, aleatorios y comestibles durante 7 s (200→1600 puntos) antes de que vuelvan como ojos a la pen.
