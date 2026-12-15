@@ -326,6 +326,8 @@ function resetPositions( game ) {
     g.y = GHOST_STARTS[ i ].y;
     g.dir = 'up';
     g.inPen = true;
+    g.eaten = false; // descarta los ojos pendientes
+    g.releaseFrame = GHOST_STARTS[ i ].releaseFrame; // secuencia escalonada original
   } );
   game.tick = 0;
   game.frightenedFrames = 0;
