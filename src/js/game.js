@@ -12,6 +12,10 @@ const OPPOSITE = { left: 'right', right: 'left', up: 'down', down: 'up' };
 
 const PACMAN_SPEED = 0.125; // 1/8 celda/frame -> alinea cada 8 frames
 const GHOST_SPEED = 0.1;    // 1/10 celda/frame
+const FRIGHT_FRAMES = 420;  // modo asustado: 7 s (60 fps)
+const FLASH_FRAMES = 120;   // ultimos 2 s del efecto: parpadeo blanco
+const EYES_SPEED = 0.2;     // 1/5 celda/frame: ojos volviendo a la pen
+const RESPAWN_FRAMES = 180; // espera en la pen antes de salir (3 s)
 
 // Crea una partida nueva. Copia MAZE (pristino) a game.grid para poder comer
 // dots sin destruir el original, y reiniciar.
@@ -21,7 +25,7 @@ function createGame() {
   grid[ PACMAN_START.y ][ PACMAN_START.x ] = 0;
 
   let dots = 0;
-  for ( const row of grid ) for ( const v of row ) if ( v === 2 ) dots++;
+  for ( const row of grid ) for ( const v of row ) if ( v === 2 || v === 4 ) dots++;
 
   return {
     state: 'start',
@@ -29,6 +33,8 @@ function createGame() {
     lives: 3,
     tick: 0,
     dotsRemaining: dots,
+    frightenedFrames: 0, // frames restantes del modo asustado; 0 = apagado
+    ghostChain: 1,       // multiplicador 200 * chain por fantasma comido
     grid,
     pacman: {
       x: PACMAN_START.x,
@@ -47,6 +53,8 @@ function createGame() {
       color: g.color,
       releaseFrame: g.releaseFrame,
       inPen: true, // true hasta cruzar la puerta (fila 11)
+      eaten: false, // true = solo ojos volviendo a la pen
+      home: { x: g.x, y: g.y }, // su celda en GHOST_STARTS
     } ) ),
   };
 }
@@ -104,6 +112,18 @@ function movePacman( game ) {
       grid[ p.y ][ p.x ] = 0;
       game.score += 10;
       game.dotsRemaining--;
+    }
+    // Comer power pellet: cuenta para ganar y activa el modo asustado.
+    if ( grid[ p.y ][ p.x ] === 4 ) {
+      grid[ p.y ][ p.x ] = 0;
+      game.score += 50;
+      game.dotsRemaining--;
+      game.frightenedFrames += FRIGHT_FRAMES; // +420 si ya había efecto
+      game.ghostChain = 1;
+      // Giro forzado 180° en los fantasmas vivos fuera de la pen.
+      for ( const gh of game.ghosts ) {
+        if ( !gh.inPen && !gh.eaten ) gh.dir = OPPOSITE[ gh.dir ];
+      }
     }
     // Si no puede seguir, se detiene en la celda.
     if ( !canMove( grid, p.x, p.y, p.dir, 'pacman' ) ) return;
@@ -201,6 +221,12 @@ function decideGhost( game, g ) {
   // Sin salida (callejon): permitir el giro de 180.
   const choices = options.length ? options : [ '' + OPPOSITE[ g.dir ] ];
 
+  // Modo asustado: todos eligen al azar, antes de cualquier regla de kind.
+  if ( game.frightenedFrames > 0 ) {
+    g.dir = choices[ Math.floor( Math.random() * choices.length ) ];
+    return;
+  }
+
   if ( g.kind === 'wanderer' ) {
     g.dir = choices[ Math.floor( Math.random() * choices.length ) ];
     return;
@@ -253,6 +279,29 @@ function moveGhost( game, g ) {
     }
   }
 
+  // Ojos: sin IA, camino mas corto a su celda de casa y mas rapido.
+  if ( g.eaten ) {
+    if ( aligned( g.x ) && aligned( g.y ) ) {
+      g.x = Math.round( g.x );
+      g.y = Math.round( g.y );
+      // Llego a casa: recupera cuerpo y espera antes de volver a salir.
+      if ( g.x === g.home.x && g.y === g.home.y ) {
+        g.eaten = false;
+        g.inPen = true;
+        g.releaseFrame = game.tick + RESPAWN_FRAMES;
+        return;
+      }
+      const step = bfsNextDir( grid, g, g.home );
+      if ( step ) g.dir = step;
+      if ( !canMove( grid, g.x, g.y, g.dir, 'ghost' ) ) return;
+    }
+    const de = DIRS[ g.dir ];
+    g.x += de.x * EYES_SPEED;
+    g.y += de.y * EYES_SPEED;
+    wrapTunnel( g, width );
+    return;
+  }
+
   if ( aligned( g.x ) && aligned( g.y ) ) {
     g.x = Math.round( g.x );
     g.y = Math.round( g.y );
@@ -277,8 +326,12 @@ function resetPositions( game ) {
     g.y = GHOST_STARTS[ i ].y;
     g.dir = 'up';
     g.inPen = true;
+    g.eaten = false; // descarta los ojos pendientes
+    g.releaseFrame = GHOST_STARTS[ i ].releaseFrame; // secuencia escalonada original
   } );
   game.tick = 0;
+  game.frightenedFrames = 0;
+  game.ghostChain = 1;
 }
 
 function collides( a, b ) {
@@ -287,19 +340,31 @@ function collides( a, b ) {
 
 function update( game ) {
   game.tick++; // solo avanza en 'playing': update no se llama en otros estados
+  if ( game.frightenedFrames > 0 ) game.frightenedFrames--;
   movePacman( game );
   game.ghosts.forEach( ( g ) => moveGhost( game, g ) );
 
   for ( const g of game.ghosts ) {
-    if ( collides( game.pacman, g ) ) {
-      game.lives--;
-      if ( game.lives <= 0 ) {
-        game.state = 'lost';
-        return;
-      }
-      resetPositions( game );
-      break;
+    if ( !collides( game.pacman, g ) ) continue;
+    if ( g.eaten ) continue; // los ojos se atraviesan sin efecto
+    // Fantasma asustado: se come y duplica el valor para la siguiente caza.
+    if ( game.frightenedFrames > 0 ) {
+      game.score += 200 * game.ghostChain;
+      game.ghostChain *= 2;
+      g.eaten = true;
+      // Alinear al paso de 0.2: si no, los ojos nunca llegarian a una
+      // celda alineada y no podrian decidir (velocidades 1/entero).
+      if ( !aligned( g.x ) ) g.x = Math.round( g.x * 5 ) / 5;
+      if ( !aligned( g.y ) ) g.y = Math.round( g.y * 5 ) / 5;
+      continue;
     }
+    game.lives--;
+    if ( game.lives <= 0 ) {
+      game.state = 'lost';
+      return;
+    }
+    resetPositions( game );
+    break;
   }
 
   if ( game.dotsRemaining <= 0 ) game.state = 'won';

@@ -79,6 +79,20 @@ function drawDots( ctx, grid ) {
   }
 }
 
+// Power pellets: mismo tono que los dots pero con radio que pulsa.
+function drawPellets( ctx, grid, frame ) {
+  ctx.fillStyle = DOT_COLOR;
+  for ( let y = 0; y < grid.length; y++ ) {
+    for ( let x = 0; x < grid[ 0 ].length; x++ ) {
+      if ( grid[ y ][ x ] !== 4 ) continue;
+      const { cx, cy } = cellCenter( x, y );
+      ctx.beginPath();
+      ctx.arc( cx, cy, 5 + 2.5 * Math.sin( frame * 0.15 ), 0, Math.PI * 2 );
+      ctx.fill();
+    }
+  }
+}
+
 function drawPacman( ctx, p, frame ) {
   const { cx, cy } = cellCenter( p.x, p.y );
   let rot = 0;
@@ -101,22 +115,30 @@ function drawPacman( ctx, p, frame ) {
 function drawGhost( ctx, g, color ) {
   const { cx, cy } = cellCenter( g.x, g.y );
   const r = TILE / 2 - 1;
-  const top = cy - r;
   const bottom = cy + r;
   const left = cx - r;
   const right = cx + r;
 
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc( cx, cy - 1, r, Math.PI, 0, false ); // cabeza
-  ctx.lineTo( right, bottom );
-  // falda ondulada (3 picos)
-  ctx.lineTo( right - r * 0.66, bottom - 4 );
-  ctx.lineTo( cx, bottom );
-  ctx.lineTo( left + r * 0.66, bottom - 4 );
-  ctx.lineTo( left, bottom );
-  ctx.closePath();
-  ctx.fill();
+  // color null = fantasma comido: solo se dibujan los ojos.
+  if ( color !== null ) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc( cx, cy - 1, r, Math.PI, 0, false ); // cabeza
+    ctx.lineTo( right, bottom );
+    // falda ondulada (3 picos)
+    ctx.lineTo( right - r * 0.66, bottom - 4 );
+    ctx.lineTo( cx, bottom );
+    ctx.lineTo( left + r * 0.66, bottom - 4 );
+    ctx.lineTo( left, bottom );
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  drawEyes( ctx, g );
+}
+
+function drawEyes( ctx, g ) {
+  const { cx, cy } = cellCenter( g.x, g.y );
 
   // ojos mirando segun direccion
   const dir = DIRS[ g.dir ] || { x: 0, y: 0 };
@@ -132,6 +154,19 @@ function drawGhost( ctx, g, color ) {
     ctx.arc( cx + off + ex, cy - 1 + ey, 1.5, 0, Math.PI * 2 );
     ctx.fill();
   }
+}
+
+// Color del cuerpo segun el estado. null = solo ojos (fantasma comido).
+function ghostColor( g, game, frame ) {
+  if ( g.eaten ) return null;
+  if ( game.frightenedFrames > 0 ) {
+    // Parpadeo a blanco en los ultimos FLASH_FRAMES.
+    if ( game.frightenedFrames <= FLASH_FRAMES && Math.floor( frame / 15 ) % 2 === 0 ) {
+      return '#ffffff';
+    }
+    return '#2121ff';
+  }
+  return g.color;
 }
 
 function drawHUD( ctx, game, W ) {
@@ -155,8 +190,9 @@ function draw( ctx, game, frame ) {
   drawWalls( ctx, grid );
   drawDoor( ctx, grid );
   drawDots( ctx, grid );
+  drawPellets( ctx, grid, frame );
   drawPacman( ctx, game.pacman, frame );
-  game.ghosts.forEach( ( g ) => drawGhost( ctx, g, g.color ) );
+  game.ghosts.forEach( ( g ) => drawGhost( ctx, g, ghostColor( g, game, frame ) ) );
   drawHUD( ctx, game, W );
 }
 
